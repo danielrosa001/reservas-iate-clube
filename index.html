@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Reservas Salão de Festas - Iate Clube</title>
+
+    <!-- Firebase SDK v9+ (modular) -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
+        import { getDatabase, ref, onValue, push, remove } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js";
+
+        // Sua configuração do Firebase
+        const firebaseConfig = {
+            apiKey: "AIzaSyBqNYzFHL8jRIlmxQCcyvJF2ZhROWd9TCc",
+            authDomain: "reservas-iate-clube.firebaseapp.com",
+            databaseURL: "https://reservas-iate-clube-default-rtdb.firebaseio.com",
+            projectId: "reservas-iate-clube",
+            storageBucket: "reservas-iate-clube.firebasestorage.app",
+            messagingSenderId: "550131810790",
+            appId: "1:550131810790:web:6e5d619a76bdfe22625627",
+            measurementId: "G-X6PRW4N601"
+        };
+
+        // Inicializa o Firebase
+        const app = initializeApp(firebaseConfig);
+        const db = getDatabase(app);
+        const reservasRef = ref(db, 'reservas');
+
+        // Variáveis globais
+        const hoje = new Date();
+        let currentMonth = hoje.getMonth();
+        let currentYear = hoje.getFullYear();
+        let selectedDate = null;
+        let meuNome = '';
+        let reservasCache = [];
+
+        const calendarBody = document.querySelector('#calendar-table tbody');
+        const monthYearDisplay = document.getElementById('month-year');
+        const dataSelecionadaDisplay = document.getElementById('data-selecionada');
+        const listaReservas = document.getElementById('lista-reservas');
+
+        // Escuta mudanças em tempo real no banco de dados
+        onValue(reservasRef, (snapshot) => {
+            reservasCache = [];
+            snapshot.forEach((childSnapshot) => {
+                reservasCache.push({ key: childSnapshot.key, ...childSnapshot.val() });
+            });
+            renderCalendar();
+            mostrarMinhasReservas();
+        });
+
+        function renderCalendar() {
+            calendarBody.innerHTML = '';
+            monthYearDisplay.textContent = new Intl.DateTimeFormat('pt-BR', { month: 'long', year: 'numeric' }).format(new Date(currentYear, currentMonth));
+
+            const firstDay = new Date(currentYear, currentMonth, 1).getDay();
+            const daysInMonth = new Date(currentYear, currentMonth + 1, 0).getDate();
+
+            let row = document.createElement('tr');
+            for (let i = 0; i < firstDay; i++) {
+                row.innerHTML += '<td class="day outside-month"></td>';
+            }
+
+            for (let day = 1; day <= daysInMonth; day++) {
+                const dateStr = `${currentYear}-${String(currentMonth + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+                const dateObj = new Date(currentYear, currentMonth, day);
+
+                if (dateObj < new Date(hoje.getFullYear(), hoje.getMonth(), hoje.getDate())) {
+                    row.innerHTML += `<td class="day outside-month">${day}</td>`;
+                } else {
+                    const reservasDoDia = reservasCache.filter(r => r.data === dateStr);
+                    const box15Reservado = reservasDoDia.some(r => r.boxes.includes('Box 15'));
+                    const box16Reservado = reservasDoDia.some(r => r.boxes.includes('Box 16'));
+
+                    let classe = '';
+                    if (box15Reservado && box16Reservado) classe = 'unavailable';
+                    else if (box15Reservado || box16Reservado) classe = 'partial';
+                    else classe = 'available';
+
+                    const isToday = dateObj.toDateString() === hoje.toDateString() ? ' today' : '';
+
+                    row.innerHTML += `
+                        <td class="day ${classe}${isToday}" onclick="selectDate('${dateStr}')">
+                            <div class="day-number">${day}</div>
+                        </td>`;
+                }
+
+                if ((firstDay + day) % 7 === 0) {
+                    calendarBody.appendChild(row);
+                    row = document.createElement('tr');
+                }
+            }
+
+            while (row.children.length < 7) {
+                row.innerHTML += '<td class="day outside-month"></td>';
+            }
+            if (row.children.length > 0) calendarBody.appendChild(row);
+        }
+
+        window.selectDate = function(dateStr) {
+            selectedDate = dateStr;
+            dataSelecionadaDisplay.textContent = new Intl.DateTimeFormat('pt-BR').format(new Date(dateStr));
+            document.querySelectorAll('.day').forEach(cell => cell.style.border = 'none');
+            event.target.style.border = '3px solid #007bff';
+        };
+
+        function mostrarMinhasReservas() {
+            if (!meuNome.trim()) {
+                listaReservas.innerHTML = '<p>Digite seu nome para ver suas reservas.</p>';
+                return;
+            }
+
+            const minhas = reservasCache.filter(r => r.nome.toLowerCase() === meuNome.toLowerCase());
+
+            if (minhas.length === 0) {
+                listaReservas.innerHTML = '<p>Você ainda não tem reservas.</p>';
+                return;
+            }
+
+            listaReservas.innerHTML = minhas.map(r => `
+                <div class="reserva-item">
+                    <div class="reserva-info">
+                        <strong>${new Intl.DateTimeFormat('pt-BR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).format(new Date(r.data))}</strong><br>
+                        Salões: ${r.boxes.join(' e ')}
+                    </div>
+                    <button class="btn-cancelar" onclick="cancelarReserva('${r.key}')">
+                        Cancelar
+                    </button>
+                </div>
+            `).join('');
+        }
+
+        window.cancelarReserva = function(key) {
+            if (!confirm('Tem certeza que deseja cancelar esta reserva?')) return;
+
+            remove(ref(db, 'reservas/' + key))
+                .then(() => alert('Reserva cancelada com sucesso!'))
+                .catch(err => alert('Erro ao cancelar: ' + err.message));
+        };
+
+        // Formulário de reserva
+        document.getElementById('reserva-form').addEventListener('submit', (e) => {
+            e.preventDefault();
+
+            const nome = document.getElementById('nome').value.trim();
+            if (!nome) {
+                alert('Por favor, informe seu nome.');
+                return;
+            }
+            meuNome = nome;
+
+            if (!selectedDate) {
+                alert('Selecione uma data no calendário.');
+                return;
+            }
+
+            const box15 = document.getElementById('box15').checked;
+            const box16 = document.getElementById('box16').checked;
+            if (!box15 && !box16) {
+                alert('Selecione pelo menos um salão.');
+                return;
+            }
+
+            const selectedBoxes = [];
+            if (box15) selectedBoxes.push('Box 15');
+            if (box16) selectedBoxes.push('Box 16');
+
+            const conflitos = reservasCache.filter(r => 
+                r.data === selectedDate && 
+                r.boxes.some(box => selectedBoxes.includes(box))
+            );
+
+            if (conflitos.length > 0) {
+                alert('Um ou mais salões selecionados já estão reservados nesta data.');
+                return;
+            }
+
+            push(reservasRef, { nome, data: selectedDate, boxes: selectedBoxes })
+                .then(() => {
+                    alert('Reserva realizada com sucesso!');
+                    document.getElementById('box15').checked = false;
+                    document.getElementById('box16').checked = false;
+                    selectedDate = null;
+                    dataSelecionadaDisplay.textContent = 'Nenhuma';
+                    document.querySelectorAll('.day').forEach(cell => cell.style.border = 'none');
+                })
+                .catch(err => alert('Erro ao reservar: ' + err.message));
+        });
+
+        // Atualiza nome
+        document.getElementById('nome').addEventListener('input', (e) => {
+            meuNome = e.target.value.trim();
+            mostrarMinhasReservas();
+        });
+
+        // Navegação do calendário
+        document.getElementById('prev-month').addEventListener('click', () => {
+            currentMonth--;
+            if (currentMonth < 0) { currentMonth = 11; currentYear--; }
+            renderCalendar();
+        });
+
+        document.getElementById('next-month').addEventListener('click', () => {
+            currentMonth++;
+            if (currentMonth > 11) { currentMonth = 0; currentYear++; }
+            renderCalendar();
+        });
+
+        // Inicialização
+        renderCalendar();
+    </script>
+
+    <style>
+        body { font-family: Arial, sans-serif; margin: 0; padding: 20px; background-color: #f0f0f0; text-align: center; }
+        h1 { color: #003366; }
+        .container { max-width: 800px; margin: 0 auto; background: white; padding: 20px; border-radius: 10px; box-shadow: 0 4px 12px rgba(0,0,0,0.1); }
+        .calendar-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+        .calendar-header button { background: #007bff; color: white; border: none; padding: 8px 16px; border-radius: 5px; cursor: pointer; }
+        .calendar-header button:hover { background: #0056b3; }
+        table { width: 100%; border-collapse: collapse; margin: 20px 0; }
+        th, td { border: 1px solid #ccc; padding: 12px; text-align: center; }
+        th { background-color: #003366; color: white; }
+        .day { height: 80px; vertical-align: top; font-size: 14px; cursor: pointer; }
+        .day.available { background-color: #d4edda; }
+        .day.partial   { background-color: #fff3cd; }
+        .day.unavailable { background-color: #f8d7da; }
+        .day.outside-month { background-color: #f5f5f5; color: #aaa; }
+        .day.today { border: 2px solid #007bff; font-weight: bold; }
+        .day-number { font-weight: bold; }
+        form { margin: 30px 0; padding: 20px; background: #f9f9f9; border-radius: 8px; }
+        label { display: block; margin: 10px 0 5px; font-weight: bold; }
+        input[type="text"] { width: 100%; padding: 10px; margin-bottom: 15px; border: 1px solid #ccc; border-radius: 5px; box-sizing: border-box; }
+        .checkbox-group label { font-weight: normal; display: inline-block; margin-right: 20px; }
+        button[type="submit"] { background: #28a745; color: white; padding: 12px 24px; border: none; border-radius: 5px; font-size: 16px; cursor: pointer; }
+        button[type="submit"]:hover { background: #218838; }
+        #minhas-reservas { margin-top: 40px; text-align: left; }
+        .reserva-item { background: #e9ecef; padding: 15px; margin: 10px 0; border-radius: 8px; display: flex; justify-content: space-between; align-items: center; }
+        .reserva-info { flex-grow: 1; }
+        .btn-cancelar { background: #dc3545; color: white; border: none; padding: 8px 16px; border-radius: 5px; cursor: pointer; }
+        .btn-cancelar:hover { background: #c82333; }
+        @media (max-width: 600px) {
+            .day { height: 60px; font-size: 12px; }
+            .reserva-item { flex-direction: column; align-items: flex-start; }
+            .btn-cancelar { margin-top: 10px; width: 100%; }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>Reservas - Salão de Festas Iate Clube</h1>
+        <p>Box 15 e Box 16</p>
+
+        <div id="calendar">
+            <div class="calendar-header">
+                <button id="prev-month">&lt; Mês Anterior</button>
+                <h2 id="month-year"></h2>
+                <button id="next-month">Próximo Mês &gt;</button>
+            </div>
+            <table id="calendar-table">
+                <thead>
+                    <tr>
+                        <th>Dom</th><th>Seg</th><th>Ter</th><th>Qua</th><th>Qui</th><th>Sex</th><th>Sáb</th>
+                    </tr>
+                </thead>
+                <tbody></tbody>
+            </table>
+        </div>
+
+        <form id="reserva-form">
+            <label for="nome">Seu Nome (Sócio):</label>
+            <input type="text" id="nome" required placeholder="Ex: João Silva">
+
+            <label>Data Selecionada: <span id="data-selecionada">Nenhuma</span></label>
+
+            <div class="checkbox-group">
+                <label>Selecione os salões desejados:</label><br>
+                <input type="checkbox" id="box15" value="Box 15">
+                <label for="box15">Box 15</label><br>
+                <input type="checkbox" id="box16" value="Box 16">
+                <label for="box16">Box 16</label>
+            </div>
+
+            <button type="submit">Fazer Reserva</button>
+        </form>
+
+        <div id="minhas-reservas">
+            <h2>Minhas Reservas</h2>
+            <div id="lista-reservas"></div>
+        </div>
+    </div>
+</body>
+</html>
